@@ -1,0 +1,63 @@
+services:
+
+  # ── Postgres ─────────────────────────────────────────────────────
+  # Same database shared by both services.
+  # Named volume so data survives container restarts.
+  db:
+    image: postgres:18
+    container_name: rust-auth-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER:     rustuser
+      POSTGRES_PASSWORD: rustpass
+      POSTGRES_DB:       auth_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rustuser -d auth_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ── Reader API (existing backend) ─────────────────────────────────
+  # Handles all reader-facing routes — auth, books, cart, orders, events
+  reader-api:
+    build:
+      context: ./rust-auth-api
+      dockerfile: Dockerfile
+    container_name: readdeck-reader-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rustuser:rustpass@db:5432/auth_db
+      JWT_SECRET:   ${JWT_SECRET}
+      SQLX_OFFLINE: "true"
+    ports:
+      - "3000:3000"
+
+  # ── Vendor API (new service) ──────────────────────────────────────
+  # Handles all vendor-facing routes — order management, inventory, status updates
+  # Same DB, different port, different auth middleware (role = vendor)
+  vendor-api:
+    build:
+      context: ./vendor-api
+      dockerfile: Dockerfile
+    container_name: readdeck-vendor-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rustuser:rustpass@db:5432/auth_db
+      JWT_SECRET:   ${JWT_SECRET}
+      SQLX_OFFLINE: "true"
+    ports:
+      - "3001:3001"
+
+volumes:
+  pgdata:
+    driver: local
